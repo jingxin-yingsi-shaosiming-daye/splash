@@ -22,34 +22,42 @@ struct SplashApp: App {
         } label: {
             HStack(spacing: 4) {
                 Image(nsImage: SplashMark.menuBarImage(serving: state.server.answers))
-                if let speed = SplashApp.barSpeed(state.server.activity, gpuWatts: power.gpuWatts) {
-                    Text(speed)
-                        .font(.system(size: 11, weight: .medium))
-                        .monospacedDigit()
+                if let metrics = SplashApp.barMetrics(state.server.activity, gpuWatts: power.gpuWatts) {
+                    VStack(alignment: .leading, spacing: -1) {
+                        if let top = metrics.top { Text(top) }
+                        if let bottom = metrics.bottom { Text(bottom) }
+                    }
+                    .font(.system(size: 9, weight: .medium))
+                    .monospacedDigit()
                 }
             }
             .accessibilityLabel("Splash")
-            .help("Decode ↓ / Prefill ↑ (tok/s), GPU power (W)")
+            .help("Decode ↓ / Prefill ↑ (tok/s), prefill %, GPU power (W)")
         }
         .menuBarExtraStyle(.window)
     }
 
-    /// Decode and prefill speed for the menu bar text, how far a prompt's prefill is, and the
-    /// GPU's power, once the model has answered.
-    static func barSpeed(_ activity: Server.Activity, gpuWatts: Double? = nil) -> String? {
-        var parts: [String] = []
+    /// The menu bar's figures, two lines: decode and prefill speed above, prefill progress and
+    /// GPU power below; a figure absent from the server or the sampler is left out.
+    static func barMetrics(_ activity: Server.Activity, gpuWatts: Double? = nil) -> (top: String?, bottom: String?)? {
+        var top: [String] = []
         if let generation = activity.generation {
-            parts.append("↓\(Int(generation.rounded()))")
+            top.append("↓\(Int(generation.rounded()))")
         }
-        if activity.reading != nil || activity.prefillPercent != nil {
-            let reading = activity.reading.map { String(Int($0.rounded())) } ?? "–"
-            let percent = activity.prefillPercent.map { " \($0)%" } ?? ""
-            parts.append("↑\(reading)\(percent)")
+        if let reading = activity.reading {
+            top.append("↑\(Int(reading.rounded()))")
         }
-        if let gpuWatts {
-            parts.append(String(format: "%.1fW", gpuWatts))
+        var bottom: [String] = []
+        if let percent = activity.prefillPercent {
+            bottom.append("\(percent)%")
         }
-        return parts.isEmpty ? nil : parts.joined(separator: " ")
+        if let gpuWatts, gpuWatts.isFinite {
+            bottom.append(String(format: "%.1fW", gpuWatts))
+        }
+        let topText = top.isEmpty ? nil : top.joined(separator: " ")
+        let bottomText = bottom.isEmpty ? nil : bottom.joined(separator: " ")
+        guard topText != nil || bottomText != nil else { return nil }
+        return (topText, bottomText)
     }
 }
 
