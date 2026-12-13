@@ -33,12 +33,19 @@ struct SplashApp: App {
         .menuBarExtraStyle(.window)
     }
 
-    /// Decode and prefill speed for the menu bar text, once the model has answered.
+    /// Decode and prefill speed for the menu bar text, with how far a prompt's prefill is, once
+    /// the model has answered.
     static func barSpeed(_ activity: Server.Activity) -> String? {
-        guard activity.generation != nil || activity.reading != nil else { return nil }
-        let decode = activity.generation.map { String(Int($0.rounded())) } ?? "–"
-        let prefill = activity.reading.map { String(Int($0.rounded())) } ?? "–"
-        return "↓\(decode) ↑\(prefill)"
+        var parts: [String] = []
+        if let generation = activity.generation {
+            parts.append("↓\(Int(generation.rounded()))")
+        }
+        if activity.reading != nil || activity.prefillPercent != nil {
+            let reading = activity.reading.map { String(Int($0.rounded())) } ?? "–"
+            let percent = activity.prefillPercent.map { " \($0)%" } ?? ""
+            parts.append("↑\(reading)\(percent)")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 }
 
