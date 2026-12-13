@@ -4,7 +4,6 @@ import SwiftUI
 @main
 struct SplashApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @ObservedObject private var power = PowerSampler.shared
 
     var body: some Scene {
         let state = delegate.state
@@ -20,29 +19,7 @@ struct SplashApp: App {
             MenuBarPanel()
                 .environment(state)
         } label: {
-            HStack(spacing: 4) {
-                Image(nsImage: SplashMark.menuBarImage(serving: state.server.answers))
-                if let metrics = SplashApp.barMetrics(state.server.activity, gpuWatts: power.gpuWatts) {
-                    Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: -1) {
-                        if metrics.hasTop {
-                            GridRow {
-                                Text(metrics.prefill ?? "")
-                                Text(metrics.percent ?? "")
-                            }
-                        }
-                        if metrics.hasBottom {
-                            GridRow {
-                                Text(metrics.decode ?? "")
-                                Text(metrics.power ?? "")
-                            }
-                        }
-                    }
-                    .font(.system(size: 9, weight: .medium))
-                    .monospacedDigit()
-                }
-            }
-            .accessibilityLabel("Splash")
-            .help("Prefill ↑ / Decode ↓ (tok/s), prefill %, GPU power (W)")
+            MenuBarLabel(state: state)
         }
         .menuBarExtraStyle(.window)
     }
@@ -59,14 +36,50 @@ struct SplashApp: App {
 
     /// The menu bar's figures in two rows: prefill and how far it has read above, decode and
     /// GPU power below; a figure absent from the server or the sampler is left out.
-    static func barMetrics(_ activity: Server.Activity, gpuWatts: Double? = nil) -> BarMetrics? {
+    static func barMetrics(_ activity: Server.Activity, prefillPercent: Int? = nil,
+                           gpuWatts: Double? = nil) -> BarMetrics? {
+        let percentValue = prefillPercent ?? activity.prefillPercent
         let metrics = BarMetrics(
             prefill: activity.reading.map { "↑\(Int($0.rounded()))" },
             decode: activity.generation.map { "↓\(Int($0.rounded()))" },
-            percent: activity.prefillPercent.map { "\($0)%" },
+            percent: percentValue.map { "\($0)%" },
             power: gpuWatts.flatMap { $0.isFinite ? String(format: "%.1f", $0) : nil }
         )
         return metrics.hasTop || metrics.hasBottom ? metrics : nil
+    }
+}
+
+/// The menu bar item's figures, observed here so a new power sample redraws the item too.
+private struct MenuBarLabel: View {
+    let state: AppState
+    @ObservedObject private var power = PowerSampler.shared
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(nsImage: SplashMark.menuBarImage(serving: state.server.answers))
+            if let metrics = SplashApp.barMetrics(state.server.activity,
+                                                  prefillPercent: state.server.prefillPercent,
+                                                  gpuWatts: power.gpuWatts) {
+                Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: -1) {
+                    if metrics.hasTop {
+                        GridRow {
+                            Text(metrics.prefill ?? "")
+                            Text(metrics.percent ?? "")
+                        }
+                    }
+                    if metrics.hasBottom {
+                        GridRow {
+                            Text(metrics.decode ?? "")
+                            Text(metrics.power ?? "")
+                        }
+                    }
+                }
+                .font(.system(size: 9, weight: .medium))
+                .monospacedDigit()
+            }
+        }
+        .accessibilityLabel("Splash")
+        .help("Prefill ↑ / Decode ↓ (tok/s), prefill %, GPU power (W)")
     }
 }
 
