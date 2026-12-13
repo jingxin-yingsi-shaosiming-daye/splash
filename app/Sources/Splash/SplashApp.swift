@@ -29,23 +29,20 @@ struct SplashApp: App {
         let decode: String?
         let percent: String?
         let power: String?
-
-        var hasTop: Bool { prefill != nil || percent != nil }
-        var hasBottom: Bool { decode != nil || power != nil }
     }
 
-    /// The menu bar's figures in two rows: prefill and how far it has read above, decode and
-    /// GPU power below; a figure absent from the server or the sampler is left out.
+    /// The menu bar's figures: decode above prefill on the left, prefill progress above GPU
+    /// power on the right; a figure absent from the server or the sampler is left for the view
+    /// to placehold.
     static func barMetrics(_ activity: Server.Activity, prefillPercent: Int? = nil,
-                           gpuWatts: Double? = nil) -> BarMetrics? {
+                           gpuWatts: Double? = nil) -> BarMetrics {
         let percentValue = prefillPercent ?? activity.prefillPercent
-        let metrics = BarMetrics(
-            prefill: activity.reading.map { "↑\(Int($0.rounded()))" },
-            decode: activity.generation.map { "↓\(Int($0.rounded()))" },
+        return BarMetrics(
+            prefill: activity.reading.map { "↓\(Int($0.rounded()))" },
+            decode: activity.generation.map { "↑\(Int($0.rounded()))" },
             percent: percentValue.map { "\($0)%" },
             power: gpuWatts.flatMap { $0.isFinite ? String(format: "%.1f", $0) : nil }
         )
-        return metrics.hasTop || metrics.hasBottom ? metrics : nil
     }
 }
 
@@ -57,29 +54,24 @@ private struct MenuBarLabel: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(nsImage: SplashMark.menuBarImage(serving: state.server.answers))
-            if let metrics = SplashApp.barMetrics(state.server.activity,
-                                                  prefillPercent: state.server.prefillPercent,
-                                                  gpuWatts: power.gpuWatts) {
-                Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: -1) {
-                    if metrics.hasTop {
-                        GridRow {
-                            Text(metrics.prefill ?? "")
-                            Text(metrics.percent ?? "")
-                        }
-                    }
-                    if metrics.hasBottom {
-                        GridRow {
-                            Text(metrics.decode ?? "")
-                            Text(metrics.power ?? "")
-                        }
-                    }
+            let metrics = SplashApp.barMetrics(state.server.activity,
+                                               prefillPercent: state.server.prefillPercent,
+                                               gpuWatts: power.gpuWatts)
+            Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: -1) {
+                GridRow {
+                    Text(metrics.decode ?? "-")
+                    Text(metrics.percent ?? "-")
                 }
-                .font(.system(size: 9, weight: .medium))
-                .monospacedDigit()
+                GridRow {
+                    Text(metrics.prefill ?? "-")
+                    Text(metrics.power ?? "-")
+                }
             }
+            .font(.system(size: 9, weight: .medium))
+            .monospacedDigit()
         }
         .accessibilityLabel("Splash")
-        .help("Prefill ↑ / Decode ↓ (tok/s), prefill %, GPU power (W)")
+        .help("Decode ↑ / Prefill ↓ (tok/s), prefill %, GPU power (W)")
     }
 }
 
