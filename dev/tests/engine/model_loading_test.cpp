@@ -3,6 +3,7 @@
 #include "TestBuffers.hpp"
 #include "TestChecks.hpp"
 #include "TestCheckpoint.hpp"
+#include "TestGguf.hpp"
 #include "model/Flint.hpp"
 #include "model/Qwen4Exp.hpp"
 #include "model/SparseRowStore.hpp"
@@ -44,6 +45,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <sys/param.h>
 #include <unistd.h>
 
 namespace {
@@ -633,6 +635,7 @@ template <class Layout = Qwen3_8Layout> Layout syntheticTarget() {
     target.vocabularySize = 256;
     // Not the Qwen tokenizer's 248,320 tokens: its draft proposes from all of them.
     target.draftVocabulary = {};
+    target.narrowDraftVocabulary = {};
     target.convolutionDimension = 512;
     target.gdnKeyHeads = 2;
     target.gdnValueHeads = 4;
@@ -696,6 +699,8 @@ void testSyntheticModel(MetalBackend &backend,
     const VisionLayout vision = syntheticVision();
     SyntheticAccounting expected =
         writeSyntheticModel(root, target, draft, vision);
+    // Sidecars do not participate in discovery, sizing or identity for Qwen.
+    std::ofstream(root / "lora.gguf") << "not a GGUF";
     uint64_t baseline = backend.memoryStats().allocatedBytes;
     uint64_t actualTrackedBytes = 0;
     {
@@ -1341,6 +1346,7 @@ Qwen4ExpLayout syntheticFlashNext() {
     target.hiddenSize = 256;
     target.vocabularySize = 256;
     target.draftVocabulary = {};
+    target.narrowDraftVocabulary = {};
     target.gdnKeyHeads = 2;
     target.gdnValueHeads = 2;
     target.gdnHeadDimension = 128;
@@ -1543,30 +1549,54 @@ void testSyntheticFlashNext(MetalBackend &backend, const std::filesystem::path &
                 weights.pleTable.rows().formatId == quant_affine_format_of(4, 32),
             "an MLX Flash-Next's PLE hash or table is not its checkpoint's");
 
-    // Streamed, rows across the shards' boundaries.
-    splash::model::WeightImages streamedImages(backend, "sources");
-    splash::model::SafetensorsTargetLoader streaming(
-        backend, streamedImages, root / "target", splash::model::safetensorsTargetPlan(target),
-        {.cacheBytes = 1 << 20, .readers = std::make_shared<splash::model::SsdReaders>(splash::model::kSsdReaders)});
-    const Qwen4ExpWeights streamed =
-        splash::model::loadQwen4ExpWeights(backend, target, splash::model::QwenTargetFiles{std::ref(streaming)});
-    require(streamed.streamedTable && streamed.pleFormat == quant_affine_format_of(4, 32),
-            "an MLX Flash-Next's table did not stream");
-    const uint32_t rowBytes = streamed.streamedTable->table().rowBytes;
-    const std::vector<uint32_t> ids{0, 63, 64, 191, 130};
-    std::vector<uint8_t> rows(ids.size() * rowBytes);
-    std::vector<uint32_t> slots(ids.size());
-    streamed.streamedTable->stage(ids, rows, slots, splash::model::SparseRowUse::Decode);
-    for (size_t index = 0; index < ids.size(); ++index) {
-        const uint32_t shard = ids[index] / kPleShardRows, row = ids[index] % kPleShardRows;
-        const std::vector<uint8_t> expected = af4g32Row(
-            tensors, "language_model.model.layers.0.ple.ple_embedding.ngram_embedding.shards." + std::to_string(shard),
-            row, target.pleHeadDimension);
-        require(expected.size() == rowBytes &&
-                    std::equal(expected.begin(), expected.end(), rows.begin() + uint64_t{slots[index]} * rowBytes),
-                "an MLX Flash-Next's streamed PLE row " + std::to_string(ids[index]) +
-                    " is not its shard's group scales, biases and codes");
-    }
+    // Streamed, rows across the shards' boundaries, the same with
+    // --ple-file-cache off, the default, and on. Off, the reader never opens
+    // the shards again (nor samples the host, which only the files opened
+    // again read by): the descriptors open on the file while the table
+    // streams are the checkpoint's alone; on, one more for each file of the
+    // table's scales and biases.
+    const std::filesystem::path shard = std::filesystem::canonical(root / "target" / "model.safetensors");
+    const auto openDescriptors = [&] {
+        uint32_t count = 0;
+        char path[MAXPATHLEN];
+        for (int descriptor = 0; descriptor < getdtablesize(); ++descriptor)
+            if (fcntl(descriptor, F_GETPATH, path) == 0 && std::filesystem::path(path) == shard) ++count;
+        return count;
+    };
+    const auto streamRows = [&](bool fileCache) {
+        splash::model::WeightImages streamedImages(backend, "sources");
+        splash::model::SafetensorsTargetLoader streaming(
+            backend, streamedImages, root / "target", splash::model::safetensorsTargetPlan(target),
+            {.cacheBytes = 1 << 20,
+             .readers = std::make_shared<splash::model::SsdReaders>(splash::model::kSsdReaders),
+             .fileCache = fileCache});
+        const Qwen4ExpWeights streamed =
+            splash::model::loadQwen4ExpWeights(backend, target, splash::model::QwenTargetFiles{std::ref(streaming)});
+        require(streamed.streamedTable && streamed.pleFormat == quant_affine_format_of(4, 32),
+                "an MLX Flash-Next's table did not stream");
+        const uint32_t rowBytes = streamed.streamedTable->table().rowBytes;
+        const std::vector<uint32_t> ids{0, 63, 64, 191, 130};
+        std::vector<uint8_t> rows(ids.size() * rowBytes);
+        std::vector<uint32_t> slots(ids.size());
+        streamed.streamedTable->stage(ids, rows, slots, splash::model::SparseRowUse::Decode);
+        for (size_t index = 0; index < ids.size(); ++index) {
+            const uint32_t shard = ids[index] / kPleShardRows, row = ids[index] % kPleShardRows;
+            const std::vector<uint8_t> expected = af4g32Row(
+                tensors, "language_model.model.layers.0.ple.ple_embedding.ngram_embedding.shards." + std::to_string(shard),
+                row, target.pleHeadDimension);
+            require(expected.size() == rowBytes &&
+                        std::equal(expected.begin(), expected.end(), rows.begin() + uint64_t{slots[index]} * rowBytes),
+                    "an MLX Flash-Next's streamed PLE row " + std::to_string(ids[index]) +
+                        " is not its shard's group scales, biases and codes, with --ple-file-cache " +
+                        (fileCache ? "on" : "off"));
+        }
+        return openDescriptors();
+    };
+    const uint32_t before = openDescriptors();
+    const uint32_t uncached = streamRows(false), cached = streamRows(true);
+    require(uncached == before + 1, "with --ple-file-cache off a streamed MLX table opened its file again");
+    require(cached == before + 2, "with --ple-file-cache on a streamed MLX table did not open its file again");
+    require(openDescriptors() == before, "a streamed MLX table left its file open");
 }
 
 // The tensors of an MLX Qwen3.8-Flash-Next (flashNextTensors) whose
@@ -1871,6 +1901,136 @@ void testSyntheticQwen4MlxCommunity(MetalBackend &backend, const std::filesystem
     require(refused, "a PLE table scaled by 2 was not refused by its weight_scale");
 }
 
+void testInklingLora(MetalBackend &backend, const std::filesystem::path &root) {
+    namespace gg = splash::test::gguf;
+    using namespace splash::model;
+    const auto path = root / "lora.gguf";
+    const std::vector<gg::Key> keys{
+        gg::stringKey("general.architecture", "inkling2_loop"),
+        gg::stringKey("general.type", "adapter"), gg::stringKey("adapter.type", "lora"),
+        gg::float32Key("adapter.lora.alpha", 4.0f)};
+    const std::vector<float> aValues{1, 2, 3, 4, 5, 6, 7, 8};
+    gg::Bytes aBytes(aValues.size() * sizeof(float));
+    std::memcpy(aBytes.data(), aValues.data(), aBytes.size());
+    const std::vector<uint16_t> bValues{0x3c00, 0x4000, 0x4200, 0x4400, 0x4500, 0x4600};
+    gg::Bytes bBytes(bValues.size() * sizeof(uint16_t));
+    std::memcpy(bBytes.data(), bValues.data(), bBytes.size());
+    std::vector<gg::Tensor> tensors{
+        {"blk.0.attn_q.weight.lora_a", {4, 2}, ggml::kF32, aBytes},
+        {"blk.0.attn_q.weight.lora_b", {2, 3}, ggml::kF16, bBytes}};
+    const auto write = [&](const auto &metadata, const auto &ts) {
+        const auto bytes = gg::file(metadata, ts);
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+    };
+    const auto weights = [] {
+        Inkling2LoopWeights w;
+        w.layout.weightLayers = 1;
+        w.layout.hiddenSize = 4;
+        w.layout.attentionWidth = 3;
+        w.layers.resize(1);
+        return w;
+    };
+    auto w = weights();
+    WeightImages images(backend, "fixture");
+    const uint64_t baseline = backend.memoryStats().allocatedBytes;
+    Inkling2LoopAdapter absent(root, w.layout);
+    absent.load(images, w);
+    require(!absent.bytes() && !w.loraRank && w.files.empty(), "absent adapter allocated an image");
+    write(keys, tensors);
+    const Inkling2LoopAdapter plan(root, w.layout);
+    const auto digest = weightDigest(gg::file(keys, tensors));
+    require(plan.bytes() == 3 * kWeightFileAlignment && backend.memoryStats().allocatedBytes == baseline,
+            "adapter sizing allocated weights or missed image alignment");
+
+    // Replace the path after planning but before upload; later also change
+    // the original inode. Neither can alter this plan or its restore.
+    const auto original = root / "original.gguf";
+    std::filesystem::rename(path, original);
+    const float replacement = -3;
+    std::memcpy(tensors[0].data.data(), &replacement, sizeof(replacement));
+    write(keys, tensors);
+    std::ofstream(original, std::ios::binary | std::ios::trunc) << "changed";
+    plan.load(images, w);
+    require(w.layers[0].loraQ && !w.layers[0].loraK && !w.layers[0].loraV && !w.layers[0].loraO &&
+                w.loraRank == 2 && w.files.size() == 1 && w.files[0].contentIdentity == digest &&
+                declaredBytes(w.files) == plan.bytes() && backend.memoryStats().allocatedBytes == baseline + plan.bytes(),
+            "adapter plan, loaded image and manifest disagree");
+    const auto &lora = *w.layers[0].loraQ;
+    const auto checkValues = [&] {
+        require(lora.rank == 2 && lora.scale == 2 && lora.a.contents() && lora.b.contents() &&
+                    std::memcmp(lora.b.contents(), bBytes.data(), bBytes.size()) == 0,
+                "partial LoRA pair or F16 values changed");
+        const auto *a = static_cast<const _Float16 *>(lora.a.contents());
+        for (size_t i = 0; i < aValues.size(); ++i)
+            require(static_cast<float>(a[i]) == aValues[i], "F32 LoRA conversion changed values");
+    };
+    checkValues();
+    images.release();
+    require(!lora.a.contents() && !lora.b.contents() && backend.memoryStats().allocatedBytes == baseline,
+            "weight release kept the adapter resident");
+    splash::test::restoreWeights(images);
+    checkValues();
+    images.release();
+    // Geometry reads a reserved image: its views have sizes and ranks, but
+    // their bytes are not allocated until restore.
+    tensors.push_back({"blk.0.attn_output.weight.lora_a", {3, 1}, ggml::kF16, gg::Bytes(6)});
+    tensors.push_back({"blk.0.attn_output.weight.lora_b", {1, 4}, ggml::kF16, gg::Bytes(8)});
+    write(keys, tensors);
+    tensors.resize(2);
+    WeightImages reserved(backend, "fixture");
+    reserved.release();
+    auto changed = weights();
+    Inkling2LoopAdapter(root, changed.layout).load(reserved, changed);
+    require(changed.files[0].contentIdentity != digest && changed.loraRank == 2 && changed.layers[0].loraQ &&
+                changed.layers[0].loraO && changed.layers[0].loraO->rank == 1 &&
+                !changed.layers[0].loraQ->a.contents() && changed.layers[0].loraQ->a.sizeBytes() == 16 &&
+                backend.memoryStats().allocatedBytes == baseline, "reserved adapter lost its geometry or identity");
+    const auto invalid = [&](const char *why) {
+        rejects([&] { (void)Inkling2LoopAdapter(root, w.layout); }, why, "invalid LoRA passed planning");
+    };
+    const auto bad = [&](const auto &metadata, const auto &ts, const char *why) { write(metadata, ts); invalid(why); };
+    auto ts = tensors;
+    ts.pop_back();
+    bad(keys, ts, "incomplete");
+    ts.push_back({"blk.0.attn_q.weight.lora_b", {2, 4}, ggml::kF16, gg::Bytes(16)});
+    bad(keys, ts, "shape");
+    ts = tensors;
+    ts[1].type = ggml::kBF16;
+    bad(keys, ts, "tensor type");
+    ts = tensors;
+    ts.push_back({"unexpected", {1}, ggml::kF16, gg::Bytes(2)});
+    bad(keys, ts, "tensor name");
+    ts = tensors;
+    ts[1].displacement = uint64_t{0} - gg::kAlignment;
+    bad(keys, ts, "overlapping");
+    ts[1].displacement = gg::kAlignment;
+    bad(keys, ts, "end of the file");
+    for (const uint16_t bits : {0x7c00, 0xfc00, 0x7e00}) {
+        ts = tensors;
+        std::memcpy(ts[1].data.data(), &bits, sizeof(bits));
+        bad(keys, ts, "non-finite");
+    }
+    for (float invalidFloat : {65505.0f, -70000.0f, std::numeric_limits<float>::infinity(),
+                               std::numeric_limits<float>::quiet_NaN()}) {
+        ts = tensors;
+        std::memcpy(ts[0].data.data(), &invalidFloat, sizeof(invalidFloat));
+        bad(keys, ts, "finite F16 range");
+    }
+    for (const auto &key : {gg::stringKey("adapter.variant", "dora"), gg::boolKey("general.quantization_version", true),
+                            gg::stringArrayKey("general.name", {"not a scalar"})}) {
+        auto metadata = keys;
+        metadata.push_back(key);
+        bad(metadata, tensors, "metadata");
+    }
+    auto metadata = keys;
+    metadata.back() = gg::float32Key("adapter.lora.alpha", -1.0f);
+    bad(metadata, tensors, "alpha");
+    // A sparse file changes only the declared length, not fixture memory.
+    std::filesystem::resize_file(path, (256ull << 20) + 1);
+    invalid("size limit");
+}
+
 int main(int argc, const char *argv[]) {
     if (argc != 3) {
         std::cerr << "usage: model_loading_test <test.metallib> <splash.metallib>\n";
@@ -1880,6 +2040,7 @@ int main(int argc, const char *argv[]) {
         testStartupCapabilities();
         MetalBackend backend(argv[1]);
         TempDirectory temporary;
+        testInklingLora(backend, temporary.path());
         testWeightImages(backend, temporary.path());
         testReservedImages(backend, temporary.path());
         testRestoreAdmission(backend, temporary.path());
