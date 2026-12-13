@@ -23,41 +23,50 @@ struct SplashApp: App {
             HStack(spacing: 4) {
                 Image(nsImage: SplashMark.menuBarImage(serving: state.server.answers))
                 if let metrics = SplashApp.barMetrics(state.server.activity, gpuWatts: power.gpuWatts) {
-                    VStack(alignment: .leading, spacing: -1) {
-                        if let top = metrics.top { Text(top) }
-                        if let bottom = metrics.bottom { Text(bottom) }
+                    Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: -1) {
+                        if metrics.hasTop {
+                            GridRow {
+                                Text(metrics.prefill ?? "")
+                                Text(metrics.percent ?? "")
+                            }
+                        }
+                        if metrics.hasBottom {
+                            GridRow {
+                                Text(metrics.decode ?? "")
+                                Text(metrics.power ?? "")
+                            }
+                        }
                     }
                     .font(.system(size: 9, weight: .medium))
                     .monospacedDigit()
                 }
             }
             .accessibilityLabel("Splash")
-            .help("Decode ↓ / Prefill ↑ (tok/s), prefill %, GPU power (W)")
+            .help("Prefill ↑ / Decode ↓ (tok/s), prefill %, GPU power (W)")
         }
         .menuBarExtraStyle(.window)
     }
 
-    /// The menu bar's figures, two lines: decode and prefill speed above, prefill progress and
+    struct BarMetrics {
+        let prefill: String?
+        let decode: String?
+        let percent: String?
+        let power: String?
+
+        var hasTop: Bool { prefill != nil || percent != nil }
+        var hasBottom: Bool { decode != nil || power != nil }
+    }
+
+    /// The menu bar's figures in two rows: prefill and how far it has read above, decode and
     /// GPU power below; a figure absent from the server or the sampler is left out.
-    static func barMetrics(_ activity: Server.Activity, gpuWatts: Double? = nil) -> (top: String?, bottom: String?)? {
-        var top: [String] = []
-        if let generation = activity.generation {
-            top.append("↓\(Int(generation.rounded()))")
-        }
-        if let reading = activity.reading {
-            top.append("↑\(Int(reading.rounded()))")
-        }
-        var bottom: [String] = []
-        if let percent = activity.prefillPercent {
-            bottom.append("\(percent)%")
-        }
-        if let gpuWatts, gpuWatts.isFinite {
-            bottom.append(String(format: "%.1fW", gpuWatts))
-        }
-        let topText = top.isEmpty ? nil : top.joined(separator: " ")
-        let bottomText = bottom.isEmpty ? nil : bottom.joined(separator: " ")
-        guard topText != nil || bottomText != nil else { return nil }
-        return (topText, bottomText)
+    static func barMetrics(_ activity: Server.Activity, gpuWatts: Double? = nil) -> BarMetrics? {
+        let metrics = BarMetrics(
+            prefill: activity.reading.map { "↑\(Int($0.rounded()))" },
+            decode: activity.generation.map { "↓\(Int($0.rounded()))" },
+            percent: activity.prefillPercent.map { "\($0)%" },
+            power: gpuWatts.flatMap { $0.isFinite ? String(format: "%.1f", $0) : nil }
+        )
+        return metrics.hasTop || metrics.hasBottom ? metrics : nil
     }
 }
 
