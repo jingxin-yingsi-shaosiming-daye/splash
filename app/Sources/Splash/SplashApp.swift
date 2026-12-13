@@ -19,7 +19,8 @@ struct SplashApp: App {
             MenuBarPanel()
                 .environment(state)
         } label: {
-            MenuBarLabel(state: state)
+            Image(nsImage: SplashMark.menuBarImage(serving: state.server.answers))
+                .accessibilityLabel("Splash")
         }
         .menuBarExtraStyle(.window)
     }
@@ -46,33 +47,35 @@ struct SplashApp: App {
     }
 }
 
-/// The menu bar item's figures, observed here so a new power sample redraws the item too.
-private struct MenuBarLabel: View {
+/// The two-line figures in their own status item: MenuBarExtra's label is one line high, so a
+/// label cannot hold both rows. It sits beside the splash mark, which keeps opening the panel.
+private struct MenuBarFigures: View {
     let state: AppState
     @ObservedObject private var power = PowerSampler.shared
 
     var body: some View {
-        HStack(spacing: 4) {
-            Image(nsImage: SplashMark.menuBarImage(serving: state.server.answers))
-            let metrics = SplashApp.barMetrics(state.server.activity,
-                                               prefillPercent: state.server.prefillPercent,
-                                               gpuWatts: power.gpuWatts)
-            Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: -1) {
-                GridRow {
-                    Text(metrics.decode ?? "-")
-                    Text(metrics.percent ?? "-")
-                }
-                GridRow {
-                    Text(metrics.prefill ?? "-")
-                    Text(metrics.power ?? "-")
-                }
+        let metrics = SplashApp.barMetrics(state.server.activity,
+                                           prefillPercent: state.server.prefillPercent,
+                                           gpuWatts: power.gpuWatts)
+        VStack(alignment: .leading, spacing: -1) {
+            HStack(spacing: 5) {
+                Text(metrics.decode ?? "-").frame(width: 30, alignment: .leading)
+                Text(metrics.percent ?? "-")
             }
-            .font(.system(size: 9, weight: .medium))
-            .monospacedDigit()
+            HStack(spacing: 5) {
+                Text(metrics.prefill ?? "-").frame(width: 30, alignment: .leading)
+                Text(metrics.power ?? "-")
+            }
         }
-        .accessibilityLabel("Splash")
+        .font(.system(size: 8.5, weight: .medium))
+        .monospacedDigit()
+        .fixedSize()
         .help("Decode ↑ / Prefill ↓ (tok/s), prefill %, GPU power (W)")
     }
+}
+
+private final class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// The menus' commands. Those of the window bring it forward, and open it where it is closed, as
@@ -167,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let question = QuitQuestion()
     private var powerTimer: Timer?
     private var powerApplied = false
+    private var figuresItem: NSStatusItem?
 
     override convenience init() {
         guard let runtime = Runtime.locate() else {
@@ -225,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         termination?.resume()
         updates.start()
         PowerSampler.shared.start()
+        installFiguresItem()
         powerTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyPowerCap() }
         }
@@ -234,6 +239,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    /// The two-line figures beside the splash mark: MenuBarExtra's own label is one line high, so
+    /// they live in a status item of their own. A click brings the window forward.
+    private func installFiguresItem() {
+        let item = NSStatusBar.system.statusItem(withLength: 60)
+        guard let button = item.button else { return }
+        let host = ClickThroughHostingView(rootView: MenuBarFigures(state: state))
+        host.frame = NSRect(x: 0, y: 0, width: 60, height: NSStatusBar.system.thickness)
+        button.addSubview(host)
+        button.target = self
+        button.action = #selector(showMainWindow)
+        figuresItem = item
+    }
+
+    @objc private func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
     }
 
     /// Whole-GPU ceiling while the app's server answers; cleared when it stops or quits.
@@ -259,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The chats' files written before the app ends, a reply stopped as it quit among them, the
     /// drafts, and an API key typed into the Keychain.
     func applicationWillTerminate(_ notification: Notification) {
+        if let figuresItem { NSStatusBar.system.removeStatusItem(figuresItem) }
         PowerSampler.shared.stop()
         GPUPowerCap.shared.clearIfApplied()
         state.draft.save()
