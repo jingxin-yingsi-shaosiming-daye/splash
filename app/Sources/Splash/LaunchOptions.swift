@@ -48,6 +48,9 @@ struct LaunchOptions: View {
                         if section == .cache, state.server.phase == .ready, let off = state.server.cacheOff {
                             CacheOffNote(reason: off)
                         }
+                        if section == .cache {
+                            CacheUsageRow()
+                        }
                     }
                 }
             }
@@ -119,6 +122,68 @@ private struct CacheOffNote: View {
             .symbolRenderingMode(.multicolor)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The cache's size on disk, and the button that stops the model, where it runs, to remove it.
+private struct CacheUsageRow: View {
+    @Environment(AppState.self) private var state
+    @State private var diskBytes: Int64?
+    @State private var confirming = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(L("Disk cache"))
+            Spacer()
+            Text(sizeText)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            Button(L(state.server.running ? "Stop & Clear" : "Clear Cache")) {
+                confirming = true
+            }
+            .controlSize(.small)
+            .disabled(!state.server.running && (diskBytes ?? 0) == 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .task(id: refreshKey) { await refresh() }
+        .confirmationDialog(L("Clear the disk cache?"), isPresented: $confirming) {
+            Button(L("Clear Cache"), role: .destructive) { state.clearCache() }
+            Button(L("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("The server stops and its cache is released. Start it again to continue."))
+        }
+    }
+
+    private var refreshKey: String {
+        [
+            String(describing: state.server.phase),
+            String(state.server.cacheBytes ?? -1),
+            String(state.cacheRevision),
+            state.options["--persistent-cache"] ?? "",
+            state.options["--cache-dir"] ?? ""
+        ].joined(separator: "·")
+    }
+
+    private var sizeText: String {
+        guard let diskBytes else { return "—" }
+        let limit = state.server.phase == .ready ? state.server.cacheLimit : nil
+        if let limit, limit > 0 {
+            return "\(Format.size(diskBytes)) / \(Format.size(limit))"
+        }
+        return Format.size(diskBytes)
+    }
+
+    private func refresh() async {
+        if state.server.phase == .ready, let bytes = state.server.cacheBytes {
+            diskBytes = bytes
+            return
+        }
+        guard let directory = CacheFiles.persistentDirectory(state.options) else {
+            diskBytes = nil
+            return
+        }
+        diskBytes = await Task.detached { CacheFiles.bytes(at: directory) }.value
     }
 }
 

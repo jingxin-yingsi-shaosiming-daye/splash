@@ -95,6 +95,8 @@ final class AppState {
     private(set) var arriving: String?
     /// Set once the app quits: nothing starts any more.
     private(set) var quitting = false
+    /// Counts cache clears, so the cache row asks the disk again.
+    private(set) var cacheRevision = 0
     /// The installer of the models the Hugging Face cache holds, while it runs (`launch`).
     private var cachedInstaller: ChildProcess?
     /// The listing of the models under way or last done (`refresh`), and the count of listings
@@ -359,6 +361,25 @@ final class AppState {
     func stop() {
         chats.stop()
         server.stop()
+    }
+
+    /// Stops the model where it runs, which frees its temporary cache, and removes a persistent
+    /// cache's folder once the engine has let it go.
+    func clearCache() {
+        Task { @MainActor in
+            if server.phase != .stopped {
+                server.stop()
+                for _ in 0..<300 {
+                    if server.phase == .stopped { break }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                guard server.phase == .stopped else { return }
+            }
+            if let directory = CacheFiles.persistentDirectory(options) {
+                try? FileManager.default.removeItem(at: directory)
+            }
+            cacheRevision &+= 1
+        }
     }
 
     /// Starts `model` again with the launch options its failure asks for, or without the projector

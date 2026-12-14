@@ -196,3 +196,8 @@
 "Decode ↓ / Prefill ↑ (tok/s)" = "解码 ↓ / 预填充 ↑（tok/s）";
 
 "How many requests the model answers at the same time. More give many chats or agents more words a second together, each a little slower, and take memory, which can stream more of the model from the disk or leave less context: where it leaves less, the app says how much while the model runs." = "同时回答多少个请求。并发越高，多个聊天或智能体的合计速度越快，但每个会稍慢并占用更多内存。";
+"Disk cache" = "磁盘缓存";
+"Stop & Clear" = "停止并清空";
+"Clear Cache" = "清空缓存";
+"Clear the disk cache?" = "清空磁盘缓存？";
+"The server stops and its cache is released. Start it again to continue." = "服务器会停止并释放缓存。重新启动后即可继续。";

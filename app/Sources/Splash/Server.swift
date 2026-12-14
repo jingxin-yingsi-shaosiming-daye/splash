@@ -106,6 +106,9 @@ final class Server {
     /// disk with too little room beyond the space it keeps free (`disk.off_reason`); nil while it
     /// is on, or set Off.
     private(set) var cacheOff: String?
+    /// Once ready: the bytes the SSD cache holds and the quota it may fill.
+    private(set) var cacheBytes: Int64?
+    private(set) var cacheLimit: Int64?
     /// What the server running pays in context for its concurrency limit, where it pays any.
     private(set) var lanesCost: LanesCost?
     /// Once ready: whether the model takes images and PDFs, which come together (`input_modalities`).
@@ -279,6 +282,8 @@ final class Server {
         recovering = false
         context = nil
         cacheOff = nil
+        cacheBytes = nil
+        cacheLimit = nil
         lanesCost = nil
         activity = Activity()
         requests = []
@@ -494,6 +499,8 @@ final class Server {
         // A relaunched engine may serve less context than the first did.
         if let served = report.context { context = served }
         cacheOff = report.cacheOff
+        cacheBytes = report.cacheBytes
+        cacheLimit = report.cacheLimit
         lanesCost = report.lanesCost
     }
 
@@ -515,6 +522,9 @@ final class Server {
         var context: Int?
         /// Why the SSD cache asked for is off.
         var cacheOff: String?
+        /// The bytes the SSD cache holds and the quota it may fill.
+        var cacheBytes: Int64?
+        var cacheLimit: Int64?
         /// What its concurrency limit costs in context, where it costs any.
         var lanesCost: LanesCost?
         /// The requests the engine works on, as they were at `taken`.
@@ -555,6 +565,8 @@ final class Server {
             recovering: status.transport?.recovering ?? false,
             context: status.capabilities?.max_context_tokens,
             cacheOff: status.disk?.off_reason,
+            cacheBytes: status.disk?.used_bytes,
+            cacheLimit: status.disk?.limit_bytes,
             // The context it serves, against what four lanes would serve.
             lanesCost: status.memory_plan?.budget.flatMap { budget in
                 guard let lanes = budget.maximum_batch_width, let more = budget.default_lanes_context_tokens,
@@ -603,7 +615,11 @@ final class Server {
         }
         struct Cache: Decodable { let reused_tokens: Int? }
         struct Memory: Decodable { let current_bytes: Int64? }
-        struct Disk: Decodable { let off_reason: String? }
+        struct Disk: Decodable {
+            let off_reason: String?
+            let used_bytes: Int64?
+            let limit_bytes: Int64?
+        }
         struct MemoryPlan: Decodable {
             struct Budget: Decodable {
                 let maximum_batch_width: Int?
