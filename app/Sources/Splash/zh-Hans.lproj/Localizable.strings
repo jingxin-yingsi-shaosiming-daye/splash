@@ -201,3 +201,21 @@
 "Clear Cache" = "清空缓存";
 "Clear the disk cache?" = "清空磁盘缓存？";
 "The server stops and its cache is released. Start it again to continue." = "服务器会停止并释放缓存。重新启动后即可继续。";
+
+/* 合并 Splash 1.8.2 后新增的文案 */
+"Add Local Model…" = "添加本地模型…";
+"Change…" = "更改…";
+"Choose Local Folder…" = "选择本地文件夹…";
+"Download from Hugging Face…" = "从 Hugging Face 下载…";
+"Download \(kind.title)" = "下载 \(kind.title)";
+"LoRA" = "LoRA";
+"More sampling options" = "更多采样选项";
+"Restore Defaults clears this saved setting." = "恢复默认值会清除此项已保存的设置。";
+"custom template" = "自定义模板";
+"modified" = "已修改";
+"Decode ↑ / Prefill ↓ (tok/s), prefill %, GPU power (W)" = "解码 ↑ / 预填充 ↓（tok/s）、预填充百分比、GPU 功率（W）";
+"\(input.formatted()) in" = "输入 \(input.formatted())";
+"\(read.formatted()) of \(input.formatted()) in" = "\(read.formatted()) / \(input.formatted()) 输入";
+"Reading \(Int(Double(read) / Double(max(input, 1)) * 100))%" = "正在读取 \(Int(Double(read) / Double(max(input, 1)) * 100))%";
+"Answering · \(input.formatted()) in" = "正在回答 · 输入 \(input.formatted())";
+"Takes effect the next time \(state.displayName(of: model)) starts." = "下次启动 \(state.displayName(of: model)) 时生效。";
