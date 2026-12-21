@@ -57,6 +57,10 @@
 #define GGUF_COLUMN_COLUMNS 32u
 #define GGUF_COLUMN_SPLITS 8u
 #define GGUF_COLUMN_THREADS (GGUF_COLUMN_SPLITS * 32u)
+// Apple7/8's ordered low projection assigns four lanes to consecutive
+// 32-input groups of a column, retaining the unsplit tile's eight sums.
+#define GGUF_COLUMN_ORDERED_LANES 4u
+#define GGUF_COLUMN_ORDERED_COLUMNS (GGUF_COLUMN_COLUMNS / GGUF_COLUMN_ORDERED_LANES)
 struct GgufColumnParams {
   uint32_t rows;        // live rows, 1 to GGUF_COLUMN_ROWS
   uint32_t input_size;  // K
@@ -236,6 +240,8 @@ static_assert(sizeof(GgufRotationParams) == 4, "GGUF rotation parameters are 4 b
 // W_p[n][k] for rows r < rows, W_p the values as stored
 // ([output_size[p]][input_size]).
 #define GGUF_FLOAT_PROJECTIONS 2u
+// K parts of the projections of few rows (gguf_float_few_*), a simdgroup each.
+#define GGUF_FLOAT_FEW_SPLITS 32u
 struct GgufFloatParams {
   uint32_t rows;
   uint32_t input_size;                          // K, a multiple of 8
