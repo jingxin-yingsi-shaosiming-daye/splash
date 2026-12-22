@@ -327,3 +327,11 @@
 "Takes effect the next time %@ starts." = "下次启动 %@ 时生效。";
 "Download %@" = "下载 %@";
 "Warming up %@" = "正在预热 %@";
+
+/* 合并 Splash 1.9 后新增的文案 */
+"Expert file cache" = "专家文件缓存";
+"PLE file cache" = "PLE 文件缓存";
+"Prompt step time" = "提示步进时间";
+"Precision of recurrent states for requests in progress. Using 16 bits halves their memory use, so more requests can run at once." = "进行中请求的循环状态精度。使用 16 位可将其内存占用减半，从而同时运行更多请求。";
+"Sets how much of the memory budget holds MoE experts. Auto uses what’s left after context. All keeps every expert in memory." = "设置内存预算中用于存放 MoE 专家的比例。自动模式使用上下文之外剩余的部分，全部则让所有专家常驻内存。";
+"%lld modified" = "已修改 %lld 项";
