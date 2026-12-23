@@ -269,7 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyPowerCap() {
         let defaults = UserDefaults.standard
         let enabled = defaults.object(forKey: "gpuPowerEnabled") as? Bool ?? true
-        let watts = max(20, min(80, defaults.object(forKey: "gpuPowerWatts") as? Int ?? 40))
+        let watts = max(4, min(80, defaults.object(forKey: "gpuPowerWatts") as? Int ?? 40))
         guard GPUPowerCap.shared.supported else { return }
         if enabled, state.server.answers {
             guard let current = GPUPowerCap.shared.readMilliwatts() else { return }

@@ -69,7 +69,7 @@ struct GPUPowerRow: View {
             Slider(value: Binding(
                 get: { Double(watts) },
                 set: { watts = Int($0.rounded()) }
-            ), in: 20...80, step: 1)
+            ), in: 4...80, step: 1)
             .disabled(!enabled)
             Text(L("只在 Splash 服务器运行时应用，停止后恢复系统上限。"))
                 .font(.caption)
